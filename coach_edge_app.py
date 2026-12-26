@@ -620,7 +620,7 @@ def process_user_prompt(prompt_text: str, echo_user: bool):
                 if getattr(event, "type", "") == "response.output_text.delta":
                     chunks.append(event.delta)
                     tick += 1
-                    if tick % 8 == 0:
+                    if tick == 1 or tick % 8 == 0:
                         container.markdown("".join(chunks).strip())
         except Exception as e:
             chunks.append(f"\n\n_(Sorry, something went wrong: {e})_")
