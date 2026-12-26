@@ -619,9 +619,12 @@ def process_user_prompt(prompt_text: str, echo_user: bool):
             for event in stream:
                 if getattr(event, "type", "") == "response.output_text.delta":
                     chunks.append(event.delta)
+                    visible_text = "".join(chunks).strip()
+                    if not visible_text:
+                        continue
                     tick += 1
                     if tick == 1 or tick % 8 == 0:
-                        container.markdown("".join(chunks).strip())
+                        container.markdown(visible_text)
         except Exception as e:
             chunks.append(f"\n\n_(Sorry, something went wrong: {e})_")
 
@@ -733,10 +736,9 @@ for m in ss.messages[-MAX_UI_MESSAGES:]:
         st.markdown(m["content"])
 
 # ---------- Consume URL prompt once without echo ----------
-if url_prompt and not ss.consumed_url_prompt and not ss.processing:
-    ss.submitted_prompt = url_prompt
-    ss.processing = True
-    ss.prompt_source = "url"
+if url_prompt and not ss.consumed_url_prompt:
+    # A queued chat or topic takes precedence over the launch prompt.
+    queue_prompt(url_prompt, source="url")
     ss.consumed_url_prompt = True
 
 # ---------- Process queued prompt after history ----------
