@@ -581,6 +581,9 @@ def build_system_context() -> str:
         f"Role: {ss.role or 'Unknown'}. Team: {ss.team or 'Unknown'}. School: {ss.school or 'Unknown'}. "
         f"Native language: {lang_label}. "
         f"Program: {program}. "
+        "Answer the latest user message directly. Use earlier conversation turns and "
+        "reference material only when they help answer that message. If the user changes "
+        "topics, follow the new topic. "
         f"Always respond in the user's native language; if 'Unknown', use English. "
         f"Do not mix languages inadvertently."
     )
@@ -632,9 +635,6 @@ def process_user_prompt(prompt_text: str, echo_user: bool):
         container.markdown(assistant_text)
 
     ss.messages.append({"role": "assistant", "content": assistant_text})
-    ss.submitted_prompt = ""
-    ss.processing = False
-    ss.prompt_source = ""
 
 # ---------- Branded landing UI ----------
 def render_landing():
@@ -743,14 +743,19 @@ if url_prompt and not ss.consumed_url_prompt:
 
 # ---------- Process queued prompt after history ----------
 if ss.submitted_prompt and ss.processing:
+    prompt_text = ss.submitted_prompt
     echo = ss.prompt_source == "chat"
-    process_user_prompt(ss.submitted_prompt, echo_user=echo)
+    # Consume the queued message before streaming so a rerun cannot replay it.
+    ss.submitted_prompt = ""
+    ss.prompt_source = ""
+    try:
+        process_user_prompt(prompt_text, echo_user=echo)
+    finally:
+        ss.processing = False
 
 # ---------- Chat input last ----------
 def on_submit():
-    ss.submitted_prompt = ss.user_input
-    ss.processing = True
-    ss.prompt_source = "chat"
+    queue_prompt((ss.user_input or "").strip(), source="chat")
 
 if ss.processing:
     st.chat_input(placeholder, disabled=True)
