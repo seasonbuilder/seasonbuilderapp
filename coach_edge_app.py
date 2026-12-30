@@ -3,7 +3,7 @@ import html
 import requests
 import streamlit as st
 from openai import OpenAI
-from coach_edge_config import parse_bool_parameter
+from coach_edge_config import parse_bool_parameter, parse_conversation_mode
 from chat_prompt_profiles import (
     build_code_response_kwargs,
     build_managed_response_kwargs,
@@ -43,10 +43,13 @@ MOUNTAIN_IMAGE_URL = os.getenv("MOUNTAIN_IMAGE_URL", "")
 PROMPT_ID_SB = os.getenv("OPENAI_PROMPT_ID_SB") or os.getenv("OPENAI_PROMPT_ID")
 PROMPT_ID_CB = os.getenv("OPENAI_PROMPT_ID_CB") or os.getenv("OPENAI_PROMPT_ID")
 OPENAI_PROMPT_MODE = os.getenv("OPENAI_PROMPT_MODE", "managed").strip().lower()
-# Opt in to the former persistent-conversation behavior only via server config.
-COACH_EDGE_USE_CONVERSATION_ID = parse_bool_parameter(
-    os.getenv("COACH_EDGE_USE_CONVERSATION_ID"), default=False
+# New OpenAI conversation per Streamlit session by default. The server-only
+# mode setting also preserves the previous stateless and persistent options.
+COACH_EDGE_CONVERSATION_MODE = parse_conversation_mode(
+    os.getenv("COACH_EDGE_CONVERSATION_MODE")
 )
+COACH_EDGE_USE_CONVERSATION_ID = COACH_EDGE_CONVERSATION_MODE != "stateless"
+COACH_EDGE_PERSIST_CONVERSATION_ID = COACH_EDGE_CONVERSATION_MODE == "persistent"
 
 # ---------- Cache heavy/static things ----------
 @st.cache_resource(show_spinner=False)
@@ -103,7 +106,8 @@ if program not in ("SB", "CB"):
 PROMPT_ID = PROMPT_ID_SB if program == "SB" else PROMPT_ID_CB
 PROMPT_PROFILE = get_coach_edge_profile(spiritual=spiritual, program=program)
 
-if COACH_EDGE_USE_CONVERSATION_ID:
+# Never import an ID from Adalo's launch URL in session-only mode.
+if COACH_EDGE_PERSIST_CONVERSATION_ID:
     passed_convo_id = (qp.get("conversation_id") or "").strip() or None
     if passed_convo_id and ss.conversation_id != passed_convo_id:
         ss.conversation_id = passed_convo_id
@@ -540,7 +544,7 @@ inject_css()
 # ---------- Adalo sync ----------
 def update_adalo_user_conversation_once(email_: str, conversation_id_: str):
     # Never sync while persistence is disabled or for athletes.
-    if not COACH_EDGE_USE_CONVERSATION_ID or is_athlete_role(ss.role):
+    if not COACH_EDGE_PERSIST_CONVERSATION_ID or is_athlete_role(ss.role):
         return
     if not email_ or not conversation_id_ or ss.adalo_synced:
         return
@@ -578,11 +582,8 @@ def ensure_conversation():
         return
     conv = client.conversations.create()
     ss.conversation_id = conv.id
-    if not is_athlete_role(ss.role):
+    if COACH_EDGE_PERSIST_CONVERSATION_ID and not is_athlete_role(ss.role):
         update_adalo_user_conversation_once(email, conv.id)
-
-if COACH_EDGE_USE_CONVERSATION_ID:
-    ensure_conversation()
 
 # ---------- System context ----------
 def build_system_context() -> str:
@@ -619,7 +620,9 @@ def process_user_prompt(prompt_text: str, echo_user: bool):
     with st.chat_message("assistant", avatar=ASSISTANT_AVATAR,width="stretch"):
         container = st.empty()
         try:
-            # Never attach an old ID (including one retained in session state) in stateless mode.
+            # Create only when the first question is sent, then reuse the ID
+            # from this Streamlit session for all subsequent questions.
+            ensure_conversation()
             conversation_id = ss.conversation_id if COACH_EDGE_USE_CONVERSATION_ID else None
             if OPENAI_PROMPT_MODE == "code":
                 request_kwargs = build_code_response_kwargs(
