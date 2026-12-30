@@ -16,3 +16,11 @@ def parse_bool_parameter(value, *, default: bool = False) -> bool:
     if normalized in FALSE_VALUES:
         return False
     return default
+
+
+def parse_conversation_mode(value) -> str:
+    """Default to session-only; cross-session persistence requires explicit opt-in."""
+    normalized = str(value or "").strip().lower()
+    if normalized in {"session", "stateless", "persistent"}:
+        return normalized
+    return "session"

@@ -1,9 +1,19 @@
 import unittest
 
-from coach_edge_config import parse_bool_parameter
+from coach_edge_config import parse_bool_parameter, parse_conversation_mode
 
 
 class CoachEdgeConfigTests(unittest.TestCase):
+    def test_conversation_mode_defaults_to_session_only(self):
+        for value in (None, "", "unexpected", "true", "false"):
+            with self.subTest(value=value):
+                self.assertEqual(parse_conversation_mode(value), "session")
+
+    def test_supported_conversation_modes(self):
+        for value in ("session", "stateless", "persistent"):
+            with self.subTest(value=value):
+                self.assertEqual(parse_conversation_mode(f" {value.upper()} "), value)
+
     def test_true_values_are_case_insensitive(self):
         for value in ("true", "TRUE", "Yes", "1", "on"):
             with self.subTest(value=value):
