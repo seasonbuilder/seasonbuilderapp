@@ -4,7 +4,11 @@ import requests
 import streamlit as st
 from openai import OpenAI
 from coach_edge_config import parse_bool_parameter
-from chat_prompt_profiles import build_code_response_kwargs, get_coach_edge_profile
+from chat_prompt_profiles import (
+    build_code_response_kwargs,
+    build_managed_response_kwargs,
+    get_coach_edge_profile,
+)
 from translations_non_spiritual_new import translations as NON_SPIRITUAL_TRANSLATIONS
 from translations_spiritual_new import translations as SPIRITUAL_TRANSLATIONS
 
@@ -39,6 +43,10 @@ MOUNTAIN_IMAGE_URL = os.getenv("MOUNTAIN_IMAGE_URL", "")
 PROMPT_ID_SB = os.getenv("OPENAI_PROMPT_ID_SB") or os.getenv("OPENAI_PROMPT_ID")
 PROMPT_ID_CB = os.getenv("OPENAI_PROMPT_ID_CB") or os.getenv("OPENAI_PROMPT_ID")
 OPENAI_PROMPT_MODE = os.getenv("OPENAI_PROMPT_MODE", "managed").strip().lower()
+# Opt in to the former persistent-conversation behavior only via server config.
+COACH_EDGE_USE_CONVERSATION_ID = parse_bool_parameter(
+    os.getenv("COACH_EDGE_USE_CONVERSATION_ID"), default=False
+)
 
 # ---------- Cache heavy/static things ----------
 @st.cache_resource(show_spinner=False)
@@ -95,9 +103,10 @@ if program not in ("SB", "CB"):
 PROMPT_ID = PROMPT_ID_SB if program == "SB" else PROMPT_ID_CB
 PROMPT_PROFILE = get_coach_edge_profile(spiritual=spiritual, program=program)
 
-passed_convo_id = (qp.get("conversation_id") or "").strip() or None
-if passed_convo_id and ss.conversation_id != passed_convo_id:
-    ss.conversation_id = passed_convo_id
+if COACH_EDGE_USE_CONVERSATION_ID:
+    passed_convo_id = (qp.get("conversation_id") or "").strip() or None
+    if passed_convo_id and ss.conversation_id != passed_convo_id:
+        ss.conversation_id = passed_convo_id
 
 # ---------- Helpers ----------
 def is_athlete_role(role_value: str) -> bool:
@@ -530,8 +539,8 @@ inject_css()
 
 # ---------- Adalo sync ----------
 def update_adalo_user_conversation_once(email_: str, conversation_id_: str):
-    # Never store conversation_id for athletes.
-    if is_athlete_role(ss.role):
+    # Never sync while persistence is disabled or for athletes.
+    if not COACH_EDGE_USE_CONVERSATION_ID or is_athlete_role(ss.role):
         return
     if not email_ or not conversation_id_ or ss.adalo_synced:
         return
@@ -565,25 +574,31 @@ def update_adalo_user_conversation_once(email_: str, conversation_id_: str):
 
 # ---------- Conversation bootstrapping ----------
 def ensure_conversation():
-    if ss.conversation_id:
+    if not COACH_EDGE_USE_CONVERSATION_ID or ss.conversation_id:
         return
     conv = client.conversations.create()
     ss.conversation_id = conv.id
     if not is_athlete_role(ss.role):
         update_adalo_user_conversation_once(email, conv.id)
 
-ensure_conversation()
+if COACH_EDGE_USE_CONVERSATION_ID:
+    ensure_conversation()
 
 # ---------- System context ----------
 def build_system_context() -> str:
+    context_guidance = (
+        "Use earlier conversation turns and reference material only when they help answer "
+        "that message. If the user changes topics, follow the new topic. "
+        if COACH_EDGE_USE_CONVERSATION_ID
+        else "Use reference material only when it helps answer that message. "
+    )
     return (
         f"User name: {ss.fname or 'Unknown'}. "
         f"Role: {ss.role or 'Unknown'}. Team: {ss.team or 'Unknown'}. School: {ss.school or 'Unknown'}. "
         f"Native language: {lang_label}. "
         f"Program: {program}. "
-        "Answer the latest user message directly. Use earlier conversation turns and "
-        "reference material only when they help answer that message. If the user changes "
-        "topics, follow the new topic. "
+        "Answer the latest user message directly. "
+        f"{context_guidance}"
         f"Always respond in the user's native language; if 'Unknown', use English. "
         f"Do not mix languages inadvertently."
     )
@@ -604,20 +619,20 @@ def process_user_prompt(prompt_text: str, echo_user: bool):
     with st.chat_message("assistant", avatar=ASSISTANT_AVATAR,width="stretch"):
         container = st.empty()
         try:
+            # Never attach an old ID (including one retained in session state) in stateless mode.
+            conversation_id = ss.conversation_id if COACH_EDGE_USE_CONVERSATION_ID else None
             if OPENAI_PROMPT_MODE == "code":
                 request_kwargs = build_code_response_kwargs(
                     profile=PROMPT_PROFILE,
                     input_items=input_items,
-                    conversation_id=ss.conversation_id,
+                    conversation_id=conversation_id,
                 )
             else:
-                request_kwargs = {
-                    "prompt": {"id": PROMPT_ID},
-                    "conversation": ss.conversation_id,
-                    "input": input_items,
-                    "stream": True,
-                    "store": True,
-                }
+                request_kwargs = build_managed_response_kwargs(
+                    prompt_id=PROMPT_ID,
+                    input_items=input_items,
+                    conversation_id=conversation_id,
+                )
             stream = client.responses.create(**request_kwargs)
             for event in stream:
                 if getattr(event, "type", "") == "response.output_text.delta":
