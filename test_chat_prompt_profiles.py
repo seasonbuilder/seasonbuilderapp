@@ -2,6 +2,7 @@ import unittest
 
 from chat_prompt_profiles import (
     build_code_response_kwargs,
+    build_managed_response_kwargs,
     get_box_top_profile,
     get_coach_edge_profile,
 )
@@ -43,6 +44,7 @@ class ChatPromptProfileTests(unittest.TestCase):
         self.assertNotIn("prompt", request)
         self.assertEqual(request["model"], "gpt-6-luna")
         self.assertEqual(request["conversation"], "conv_test")
+        self.assertTrue(request["store"])
         self.assertEqual(
             request["input"],
             [{"role": "user", "content": "Help me grow."}],
@@ -53,6 +55,44 @@ class ChatPromptProfileTests(unittest.TestCase):
             request["tools"][0]["vector_store_ids"],
             ["vs_pSlnhqILn7dfy3rHgTo6fAiB"],
         )
+
+    def test_stateless_code_requests_for_all_coach_edge_profiles(self):
+        for spiritual in (False, True):
+            for program in ("SB", "CB"):
+                with self.subTest(spiritual=spiritual, program=program):
+                    request = build_code_response_kwargs(
+                        profile=get_coach_edge_profile(spiritual=spiritual, program=program),
+                        input_items=[
+                            {"role": "system", "content": "User name: Taylor."},
+                            {"role": "user", "content": "Latest question."},
+                        ],
+                    )
+                    self.assertNotIn("conversation", request)
+                    self.assertFalse(request["store"])
+                    self.assertTrue(request["stream"])
+                    self.assertEqual(request["input"], [{"role": "user", "content": "Latest question."}])
+                    self.assertIn("User name: Taylor.", request["instructions"])
+                    self.assertEqual("tools" in request, program == "SB")
+
+    def test_managed_prompt_supports_stateless_and_legacy_requests(self):
+        input_items = [
+            {"role": "system", "content": "User name: Taylor."},
+            {"role": "user", "content": "Latest question."},
+        ]
+        for conversation_id in (None, "conv_test"):
+            with self.subTest(conversation_id=conversation_id):
+                request = build_managed_response_kwargs(
+                    prompt_id="pmpt_test", input_items=input_items,
+                    conversation_id=conversation_id,
+                )
+                self.assertEqual(request["prompt"], {"id": "pmpt_test"})
+                self.assertEqual(request["input"], input_items)
+                self.assertEqual(request["store"], bool(conversation_id))
+                self.assertTrue(request["stream"])
+                if conversation_id:
+                    self.assertEqual(request["conversation"], conversation_id)
+                else:
+                    self.assertNotIn("conversation", request)
 
     def test_system_and_developer_messages_are_not_stored_as_conversation_input(self):
         request = build_code_response_kwargs(

@@ -113,16 +113,17 @@ def build_code_response_kwargs(
     *,
     profile: ChatPromptProfile,
     input_items: List[Dict[str, str]],
-    conversation_id: str,
+    conversation_id: Optional[str] = None,
     stream: bool = True,
-    store: bool = True,
+    store: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Build a Responses API request without storing repeated instructions.
 
     Conversation input and output items are retained by the Responses API. Keep
     static profile instructions and per-request system context in the top-level
     ``instructions`` field so they are applied on every turn without becoming
-    additional conversation items.
+    additional conversation items. Omit the conversation key when no ID is
+    provided, and default to non-stored responses in that case.
     """
     instruction_parts = [profile.instructions.strip()]
     conversation_items: List[Dict[str, str]] = []
@@ -138,7 +139,6 @@ def build_code_response_kwargs(
 
     request: Dict[str, Any] = {
         "model": profile.model,
-        "conversation": conversation_id,
         "instructions": "\n\n".join(instruction_parts),
         "input": conversation_items,
         "reasoning": {
@@ -151,8 +151,10 @@ def build_code_response_kwargs(
             "verbosity": profile.verbosity,
         },
         "stream": stream,
-        "store": store,
+        "store": bool(conversation_id) if store is None else store,
     }
+    if conversation_id:
+        request["conversation"] = conversation_id
     if profile.vector_store_id:
         request["tools"] = [
             {
@@ -160,4 +162,23 @@ def build_code_response_kwargs(
                 "vector_store_ids": [profile.vector_store_id],
             }
         ]
+    return request
+
+
+def build_managed_response_kwargs(
+    *,
+    prompt_id: str,
+    input_items: List[Dict[str, str]],
+    conversation_id: Optional[str] = None,
+    stream: bool = True,
+) -> Dict[str, Any]:
+    """Build the managed-prompt request with optional legacy conversation persistence."""
+    request: Dict[str, Any] = {
+        "prompt": {"id": prompt_id},
+        "input": input_items,
+        "stream": stream,
+        "store": bool(conversation_id),
+    }
+    if conversation_id:
+        request["conversation"] = conversation_id
     return request
